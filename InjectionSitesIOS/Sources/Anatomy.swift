@@ -145,15 +145,9 @@ struct BodyDiagram: View {
                         context.stroke(zone.path, with: .color(.white.opacity(0.72)), lineWidth: 1.5)
                         let center = zone.center
                         context.fill(Path(ellipseIn: CGRect(x: center.x-10, y: center.y-10, width: 20, height: 20)), with: .color(.white.opacity(0.85)))
+                        let markers = Visuals.markers(state: state, area: zone.area, zone: zone.index, now: now)
+                        SensorRing.draw(SensorRing.layout(markers: markers, activeID: activeID, numberRadius: 10), center: center, context: &context)
                         context.draw(Text("\(zone.index+1)").font(.system(size: 11, weight: .bold)).foregroundColor(.black), at: center)
-                        for (offset, pair) in Visuals.markers(state: state, area: zone.area, zone: zone.index, now: now).enumerated() {
-                            let active = pair.0.id == activeID
-                            let radius: CGFloat = active ? 12 : 8
-                            let p = CGPoint(x: center.x + CGFloat(offset)*9-9, y: center.y)
-                            context.fill(Path(ellipseIn: CGRect(x: p.x-radius-3, y: p.y-radius-3, width: (radius+3)*2, height: (radius+3)*2)), with: .color(.white.opacity(active ? 0.95 : 0.55)))
-                            context.fill(Path(ellipseIn: CGRect(x: p.x-radius, y: p.y-radius, width: radius*2, height: radius*2)), with: .color(Visuals.sensorColors[pair.1].opacity(active ? 1 : 0.38)))
-                            if active { context.fill(Path(ellipseIn: CGRect(x: p.x-7, y: p.y-7, width: 8, height: 8)), with: .color(.white.opacity(0.45))) }
-                        }
                     }
                 }
                 .contentShape(Rectangle())

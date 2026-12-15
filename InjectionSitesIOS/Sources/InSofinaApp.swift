@@ -13,6 +13,9 @@ import SwiftUI
             HomeScreen().environmentObject(store).environment(\.locale, Locale(identifier: "it_IT"))
                 .preferredColorScheme(.light)
                 .tint(Color(hex: 0x1557C0))
+                .onChange(of: store.state.records.map(\.id)) { oldIDs, newIDs in
+                    RapidReminderScheduler.live.cancel(recordIDs: Set(oldIDs).subtracting(newIDs))
+                }
                 .alert("Attenzione", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
                     Button("OK") { store.error = nil }
                 } message: { Text(store.error ?? "") }
@@ -59,7 +62,7 @@ struct AvailabilityLegend: View {
             Text("Disponibilità").bold()
             let labels = ["< \(settings.redHours.formatted()) h", "\(settings.redHours.formatted())–\(settings.orangeHours.formatted()) h", "\(settings.orangeHours.formatted())–\(settings.yellowHours.formatted()) h", "≥ \(settings.yellowHours.formatted()) h"]
             ForEach(0..<4) { i in HStack { Circle().fill(Visuals.availabilityColors[i]).frame(width: 10, height: 10); Text(labels[i]) } }
-            Text("Sensori: grigio progressivamente più chiaro; quello corrente è evidenziato.").font(.caption)
+            Text("Sensori: anelli attorno al numero, progressivamente più chiari; quello corrente ha il bordo più spesso.").font(.caption)
         }.font(.subheadline).padding().frame(maxWidth: .infinity, alignment: .leading).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 }
@@ -73,6 +76,11 @@ struct AreaScreen: View {
     @State private var saved = false
     @State private var future = false
     @State private var timePicker = false
+    @State private var reminderEnabled = false
+    @State private var reminderMinutes = RapidReminder.defaultMinutes
+    @State private var reminderOutcome = ReminderOutcome.notRequested
+    @State private var savedRecord: RecordItem?
+    @State private var saving = false
     private var calendarDate: Binding<Date> {
         Binding(
             get: { date },
@@ -89,22 +97,27 @@ struct AreaScreen: View {
                 Picker("Tipo di registrazione", selection: $mode) { ForEach(EntryMode.allCases, id: \.self) { Text($0.label).tag($0) } }.pickerStyle(.segmented)
                 if mode == .INSULINA {
                     Picker("Tipo di insulina", selection: $insulin) { ForEach(InsulinType.allCases, id: \.self) { Text($0.label).tag($0) } }.pickerStyle(.segmented)
+                    if insulin == .RAPIDA {
+                        ReminderOptions(enabled: $reminderEnabled, minutes: $reminderMinutes).disabled(saved)
+                    }
                 }
                 Text("Orario").font(.headline).accessibilityIdentifier("eventTimeHeading")
                 Button { timePicker = true } label: { Label("Ora: \(EventTime.text(for: date))", systemImage: "clock") }
                     .accessibilityIdentifier("eventTimeButton")
                 Text("Immagine").font(.headline).accessibilityIdentifier("bodyImageHeading")
-                BodyDiagram(state: store.state, detail: area, selected: zone) { _, index in zone = index; saved = false }
+                BodyDiagram(state: store.state, detail: area, selected: zone) { _, index in zone = index; resetFeedback() }
                     .accessibilityIdentifier("bodyDiagram")
                 Text("Elenco posizioni").font(.headline).accessibilityIdentifier("positionsHeading")
                 TimelineView(.periodic(from: .now, by: 60)) { timeline in
                     VStack(spacing: 10) {
                         ForEach(0..<area.zoneCount, id: \.self) { index in
-                            Button { zone = index; saved = false } label: {
+                            Button { zone = index; resetFeedback() } label: {
                                 HStack {
-                                    Text("\(index + 1)").bold().foregroundStyle(.white).frame(width: 32, height: 32).background(Visuals.color(state: store.state, area: area, zone: index, now: timeline.date.milliseconds), in: Circle())
+                                    ZoneNumberBadge(number: index + 1,
+                                                    color: Visuals.color(state: store.state, area: area, zone: index, now: timeline.date.milliseconds),
+                                                    markers: Visuals.markers(state: store.state, area: area, zone: index, now: timeline.date.milliseconds),
+                                                    activeID: activeSensor(store.state.records)?.id)
                                     Text(area.zoneName(index)); Spacer()
-                                    if !Visuals.markers(state: store.state, area: area, zone: index, now: timeline.date.milliseconds).isEmpty { Image(systemName: "sensor.tag.radiowaves.forward.fill").accessibilityLabel("Sensore presente") }
                                     if zone == index { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
                                 }.padding(10).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
                             }.buttonStyle(.plain)
@@ -118,27 +131,72 @@ struct AreaScreen: View {
                     .accessibilityIdentifier("eventCalendar")
             }.padding()
         }
+        .disabled(saving)
         .navigationTitle(area.label)
         .safeAreaInset(edge: .bottom) {
-            Button(saved ? "Salvato" : "Salva posizione") { if date > Date() { future = true } else { save() } }
-                .buttonStyle(.borderedProminent).tint(saved ? .green : Color(hex: 0x1557C0)).disabled(zone == nil || saved || store.loadFailed)
-                .frame(maxWidth: .infinity).padding().background(.bar)
+            VStack(spacing: 8) {
+                reminderFeedback
+                Button(saving ? "Salvataggio…" : saved ? "Salvato" : "Salva posizione") { if date > Date() { future = true } else { save() } }
+                    .buttonStyle(.borderedProminent).tint(saved ? .green : Color(hex: 0x1557C0))
+                    .disabled(zone == nil || saved || saving || store.loadFailed)
+            }.frame(maxWidth: .infinity).padding().background(.bar)
         }
-        .onChange(of: date) { _, _ in saved = false }
-        .onChange(of: mode) { _, _ in saved = false }
-        .onChange(of: insulin) { _, _ in saved = false }
+        .onChange(of: date) { _, _ in resetFeedback() }
+        .onChange(of: mode) { _, _ in resetFeedback(); reminderEnabled = false }
+        .onChange(of: insulin) { _, _ in resetFeedback(); reminderEnabled = false }
         .sheet(isPresented: $timePicker) { TimeWheel(date: $date) }
         .alert("Data futura", isPresented: $future) {
             Button("Salva") { save() }; Button("Annulla", role: .cancel) {}
         } message: { Text("La data e l’ora selezionate sono nel futuro. Vuoi salvare comunque?") }
     }
     private func save() {
-        guard let zone else { return }
-        do {
-            let event = Calendar.current.dateInterval(of: .minute, for: date)!.start
-            try store.add(RecordItem(area: area, zone: zone, mode: mode, insulinType: mode == .INSULINA ? insulin : nil, eventDateTime: event.milliseconds))
-            saved = true
-        } catch { saved = false; store.error = error.localizedDescription }
+        guard let zone, !saving, !saved else { return }
+        let event = Calendar.current.dateInterval(of: .minute, for: date)!.start
+        let record = RecordItem(area: area, zone: zone, mode: mode, insulinType: mode == .INSULINA ? insulin : nil, eventDateTime: event.milliseconds)
+        let minutes = reminderEnabled && RapidReminder.eligible(record) ? reminderMinutes : nil
+        saving = true
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                reminderOutcome = try await EntrySaveCoordinator.save(record, to: store, reminderMinutes: minutes, scheduler: .live)
+                savedRecord = record; saved = true
+            } catch { saved = false; store.error = error.localizedDescription }
+        }
+    }
+
+    private func resetFeedback() {
+        saved = false; savedRecord = nil; reminderOutcome = .notRequested
+    }
+
+    @ViewBuilder private var reminderFeedback: some View {
+        switch reminderOutcome {
+        case .notRequested: EmptyView()
+        case .scheduled(let fireDate):
+            Text("Sveglia attiva alle \(EventTime.text(for: fireDate))").foregroundStyle(.green)
+                .accessibilityIdentifier("rapidReminderScheduled")
+            Button("Annulla sveglia") {
+                if let record = savedRecord { RapidReminderScheduler.live.cancel(recordIDs: [record.id]) }
+                reminderOutcome = .notRequested
+            }.disabled(saving)
+        case .failed(let message, let needsSettings):
+            Text("Registrazione salvata. \(message)").font(.caption).foregroundStyle(.red)
+                .accessibilityIdentifier("rapidReminderError")
+            HStack {
+                if needsSettings {
+                    Button("Apri Impostazioni") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                }
+                Button("Riprova sveglia") {
+                    guard let record = savedRecord, !saving else { return }
+                    saving = true
+                    Task { @MainActor in
+                        defer { saving = false }
+                        reminderOutcome = await EntrySaveCoordinator.schedule(record, minutes: reminderMinutes, scheduler: .live)
+                    }
+                }
+            }.disabled(saving)
+        }
     }
 }
 struct TimeWheel: View {
