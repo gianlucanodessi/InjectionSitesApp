@@ -1,6 +1,34 @@
 import XCTest
 
 final class InSofinaUITests: XCTestCase {
+    @MainActor func testRapidReminderIsOptionalDefaultsTo20AndUsesWheel() {
+        let app = XCUIApplication()
+        app.launch()
+        let area = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Braccio destro")).firstMatch
+        for _ in 0..<12 { if area.exists && area.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(area.isHittable)
+        area.tap()
+        let toggle = app.switches["rapidReminderToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "0")
+        toggle.tap()
+        XCTAssertTrue(app.staticTexts["rapidReminderSummary"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["rapidReminderSummary"].label, "Avvisami fra 20 minuti")
+        let wheel = app.pickerWheels.firstMatch
+        XCTAssertTrue(wheel.waitForExistence(timeout: 5))
+        wheel.adjust(toPickerWheelValue: "35 minuti")
+        let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Avvisami fra 35 minuti"), object: app.staticTexts["rapidReminderSummary"])
+        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 5), .completed)
+        app.buttons["Basale"].tap()
+        XCTAssertFalse(app.switches["rapidReminderToggle"].exists)
+        app.buttons["Sensore"].tap()
+        XCTAssertFalse(app.switches["rapidReminderToggle"].exists)
+        app.buttons["Insulina"].tap()
+        app.buttons["Rapida"].tap()
+        XCTAssertTrue(app.switches["rapidReminderToggle"].exists)
+        XCTAssertEqual(app.switches["rapidReminderToggle"].value as? String, "0")
+    }
+
     @MainActor func testSettingsStayPortraitAndSafeAfterDeviceRotation() throws {
         let app = XCUIApplication()
         app.launch()
