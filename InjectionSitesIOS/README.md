@@ -30,6 +30,37 @@ contenitore locale. Non è stato registrato alcun identificativo Apple.
 
 ## Controlli di orientamento, export e leggibilità
 
+### Sveglia per insulina rapida e indicatori del sensore
+
+Solo per l’insulina rapida è disponibile una sveglia opzionale, inizialmente
+disattivata: durata predefinita 20 minuti, regolabile da 1 a 180 con la rotella.
+Il conteggio parte dal salvataggio riuscito, anche se la registrazione è retrodatata.
+È una notifica locale sonora iOS, non una sveglia dell’app Orologio: richiede
+il consenso alle notifiche e rispetta silenzioso e Full immersion. Viene mostrata
+anche con InSofina in primo piano.
+
+Un errore di autorizzazione o programmazione lascia la registrazione salvata e
+offre un nuovo tentativo senza duplicarla; «Riprova sveglia» avvia un nuovo
+conteggio. La conferma permette di annullare la sveglia appena creata. Eliminare
+la registrazione annulla il relativo promemoria. I promemoria già programmati
+sono gestiti da iOS anche dopo la chiusura dell’app; non vengono trasferiti nei backup.
+
+I sensori sono rappresentati da anelli esterni al numero, sulla figura e
+nell’elenco: mantengono i quattro colori temporali e fino a tre indicatori per
+zona. Il sensore corrente ha un bordo più spesso; nessun pallino copre il numero.
+
+`RapidReminderTests` verifica durata, permessi, errori, salvataggio prima della
+programmazione, nuovo tentativo senza duplicati e cancellazione selettiva.
+`SensorRingTests` verifica colori temporali e ingombro degli anelli.
+Il test UI verifica opzione disattivata, valore 20, rotella e visibilità solo per
+Rapida, senza richiedere permessi reali. Questi test richiedono Xcode.
+
+Su iPhone verificare anche: durata di un minuto con notifiche consentite sia in
+primo piano sia a schermo bloccato; permesso negato seguito da abilitazione nelle
+Impostazioni e nuovo tentativo; chiusura e riapertura dell’app prima della scadenza;
+cancellazione della registrazione prima della scadenza; leggibilità degli anelli
+su tutte le figure. La consegna e il suono reali richiedono questa prova su dispositivo.
+
 Il test di orientamento cerca il bundle host con identificatore
 `com.example.insofina.ios` risalendo dal bundle XCTest o fra i bundle caricati.
 Legge il file `InSofina.app/Info.plist` direttamente, senza affidarsi a
